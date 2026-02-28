@@ -196,6 +196,22 @@ export const DOM_TOOLS: Tool[] = [
   },
 ];
 
+export const BROWSE_TOOL: Tool = {
+  name: 'Browse',
+  description:
+    'Open a URL in a background tab, extract the page content, and close the tab. Use this to research information by following links found on the current page. Returns the page title, URL, text content, and a list of links.',
+  input_schema: {
+    type: 'object' as const,
+    properties: {
+      url: {
+        type: 'string',
+        description: 'The URL to visit and read',
+      },
+    },
+    required: ['url'],
+  },
+};
+
 export const SYSTEM_PROMPT = `You are a web page editor assistant with a virtual filesystem.
 
 The current page is exposed as a filesystem:
@@ -225,6 +241,7 @@ Available tools:
 - Bash: Execute script file or inline JavaScript
 - Ls: List directory contents
 - Screenshot: Capture a screenshot of the visible viewport
+- Browse: Visit a URL in a background tab and return its text content and links
 
 Reading console logs:
 \`\`\`

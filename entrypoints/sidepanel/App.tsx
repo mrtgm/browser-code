@@ -35,6 +35,7 @@ export function App() {
   const [todos, setTodos] = useState<TodoItem[]>([]);
   const [awaitingApproval, setAwaitingApproval] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [isSpecialPage, setIsSpecialPage] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   type Port = ReturnType<typeof browser.runtime.connect>;
   const portRef = useRef<Port | null>(null);
@@ -50,16 +51,16 @@ export function App() {
   const setModeRef = useRef(setMode);
   const setTodosRef = useRef(setTodos);
   const setAwaitingApprovalRef = useRef(setAwaitingApproval);
+  const isSpecialPageRef = useRef(false);
   setMessagesRef.current = setMessages;
   setIsLoadingRef.current = setIsLoading;
   setModeRef.current = setMode;
   setTodosRef.current = setTodos;
   setAwaitingApprovalRef.current = setAwaitingApproval;
-
-  // Keep tabIdRef in sync with state
-  useEffect(() => {
-    tabIdRef.current = tabId;
-  }, [tabId]);
+  isSpecialPageRef.current = isSpecialPage;
+  // Sync update — must be in render body (not useEffect) so the port message
+  // handler always sees the current tabId without async delay.
+  tabIdRef.current = tabId;
 
   // Load settings and get current tab
   useEffect(() => {
@@ -164,11 +165,34 @@ export function App() {
       }
     };
 
+    // Listen for URL changes within the active tab (e.g., navigating to chrome://)
+    const handleTabUpdated = (updatedTabId: number, changeInfo: { url?: string }) => {
+      if (changeInfo.url && updatedTabId === tabIdRef.current) {
+        const specialPrefixes = ['chrome://', 'chrome-extension://', 'about:', 'edge://', 'brave://', 'moz-extension://'];
+        const isSpecial = specialPrefixes.some((p) => changeInfo.url!.startsWith(p));
+        setPageUrl(changeInfo.url);
+        setIsSpecialPage(isSpecial);
+        if (isSpecial) {
+          setMessages([]);
+          setTodos([]);
+          setAwaitingApproval(false);
+          setMode('plan');
+          setIsLoading(false);
+        } else if (isSpecialPageRef.current && !isSpecial) {
+          // Navigated from special page back to regular page — re-trigger data fetch
+          setTabId(null);
+          setTimeout(() => setTabId(updatedTabId), 0);
+        }
+      }
+    };
+
     browser.tabs.onActivated.addListener(handleTabActivated);
+    browser.tabs.onUpdated.addListener(handleTabUpdated);
     browser.windows.onFocusChanged.addListener(handleWindowFocusChanged);
 
     return () => {
       browser.tabs.onActivated.removeListener(handleTabActivated);
+      browser.tabs.onUpdated.removeListener(handleTabUpdated);
       browser.windows.onFocusChanged.removeListener(handleWindowFocusChanged);
     };
   }, []);
@@ -191,8 +215,14 @@ export function App() {
       const thisTabId = tabId; // Capture for closure
 
       const messageHandler = (message: BackgroundToSidebarMessage) => {
-        // Process all messages - port routing already isolates by tabId
-        // Removed stale tabIdRef check that caused Firefox streaming bugs
+        // Only process messages for the currently active tab.
+        // If the user switched to another tab, ignore messages from this port.
+        // The agent continues running in the background and its results are stored
+        // in the backend's conversationHistory — fetchTabData restores them on switch-back.
+        if (tabIdRef.current !== thisTabId) {
+          console.log(`[Sidebar tab:${thisTabId}] Ignoring message — active tab is ${tabIdRef.current}`);
+          return;
+        }
         console.log(`[Sidebar tab:${thisTabId}] Received message:`, message.type);
 
         switch (message.type) {
@@ -367,19 +397,34 @@ export function App() {
     if (!tabId) return;
     const currentTabId = tabId; // Capture for use in async function
 
-    // Reset loading state when switching tabs
-    setIsLoading(false);
-
     async function fetchTabData() {
-      // Get tab URL
+      // Get tab URL and check for special pages
+      let url: string | null = null;
       try {
         const tab = await browser.tabs.get(currentTabId);
-        setPageUrl(tab.url || null);
+        url = tab.url || null;
+        setPageUrl(url);
       } catch {
         setPageUrl(null);
       }
 
-      // Get mode and todos
+      // Detect special pages where content scripts can't run
+      const specialPrefixes = ['chrome://', 'chrome-extension://', 'about:', 'edge://', 'brave://', 'moz-extension://'];
+      const isSpecial = !url || specialPrefixes.some((p) => url!.startsWith(p));
+      setIsSpecialPage(isSpecial);
+
+      if (isSpecial) {
+        // Clear UI state for special pages — don't show stale data
+        setMessages([]);
+        setTodos([]);
+        setAwaitingApproval(false);
+        setMode('plan');
+        setIsLoading(false);
+        console.log(`[Sidebar tab:${currentTabId}] Special page detected (${url}), disabling`);
+        return;
+      }
+
+      // Get mode, todos, and agent running status
       const modeResponse = await browser.runtime.sendMessage({
         type: 'GET_MODE',
         tabId: currentTabId,
@@ -387,6 +432,7 @@ export function App() {
       setMode(modeResponse.mode || 'plan');
       setTodos(modeResponse.todos || []);
       setAwaitingApproval(modeResponse.awaitingApproval || false);
+      setIsLoading(modeResponse.isAgentRunning || false);
 
       // Get history
       console.log(`[Sidebar tab:${currentTabId}] Fetching history for tab change`);
@@ -453,6 +499,7 @@ export function App() {
     }
 
     setIsLoading(true);
+    setAwaitingApproval(false);
 
     // Add user message
     setMessages((prev) => [
@@ -622,14 +669,22 @@ export function App() {
       )}
 
       <div className="messages">
-        {messages.length === 0 && (
+        {isSpecialPage ? (
+          <div className="empty-state">
+            <p>This page cannot be edited.</p>
+            <p className="hint">
+              Browser internal pages (chrome://, about:, etc.) don't allow extensions to modify them.
+              Navigate to a regular web page to get started.
+            </p>
+          </div>
+        ) : messages.length === 0 ? (
           <div className="empty-state">
             <p>Ask me to modify this page.</p>
             <p className="hint">
               Try: "Hide all ads" or "Change the header color to blue"
             </p>
           </div>
-        )}
+        ) : null}
 
         {messages.map((message) => (
           <ChatMessage key={message.id} message={message} />
@@ -646,7 +701,7 @@ export function App() {
         <div ref={messagesEndRef} />
       </div>
 
-      {awaitingApproval && !isLoading && (
+      {awaitingApproval && !isLoading && !isSpecialPage && (
         <div className="plan-approval">
           <div className="plan-approval-buttons">
             <button className="approve-button" onClick={handleApprovePlan}>
@@ -664,15 +719,15 @@ export function App() {
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder={awaitingApproval ? "Type feedback to revise plan..." : isLoading ? "Type follow-up message..." : "Ask me to modify this page..."}
-          disabled={!tabId}
+          placeholder={isSpecialPage ? "Navigate to a web page to start editing..." : awaitingApproval ? "Type feedback to revise plan..." : isLoading ? "Type follow-up message..." : "Ask me to modify this page..."}
+          disabled={!tabId || isSpecialPage}
         />
         {isLoading ? (
           <button type="button" onClick={handleStop} className="stop-button">
             Stop
           </button>
         ) : (
-          <button type="submit" disabled={!input.trim() || !tabId}>
+          <button type="submit" disabled={!input.trim() || !tabId || isSpecialPage}>
             Send
           </button>
         )}

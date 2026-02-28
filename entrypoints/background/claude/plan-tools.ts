@@ -1,5 +1,5 @@
 import type { Tool } from '@anthropic-ai/sdk/resources/messages';
-import { DOM_TOOLS } from './tools';
+import { DOM_TOOLS, BROWSE_TOOL } from './tools';
 
 // Plan mode tools: exploration + Write (for plan.md only)
 const PLAN_MODE_TOOL_NAMES = ['Read', 'Glob', 'Grep', 'GrepCount', 'Screenshot', 'Ls', 'Write', 'Bash'];
@@ -57,6 +57,7 @@ export const TODO_WRITE_TOOL: Tool = {
 // Plan mode tools: exploration + Write (for plan.md) + todo tools for tracking exploration
 export const PLAN_MODE_TOOLS: Tool[] = [
   ...PLAN_MODE_BASE_TOOLS,
+  BROWSE_TOOL,
   TODO_READ_TOOL,
   TODO_WRITE_TOOL,
 ];
@@ -64,6 +65,7 @@ export const PLAN_MODE_TOOLS: Tool[] = [
 // Execute mode tools: all DOM tools + todo management
 export const EXECUTE_MODE_TOOLS: Tool[] = [
   ...DOM_TOOLS,
+  BROWSE_TOOL,
   TODO_READ_TOOL,
   TODO_WRITE_TOOL,
 ];
@@ -81,6 +83,7 @@ Your task is to analyze the user's request and create a plan WITHOUT making chan
 - GrepCount: Count pattern matches
 - Screenshot: Capture a screenshot of the visible viewport
 - Ls: List directory contents
+- Browse: Visit a URL in a background tab and return its text content and links (use to research linked pages)
 - TodoRead: Read the current todo list
 - TodoWrite: Track your exploration progress (e.g., "Analyze page structure", "Check existing scripts")
 

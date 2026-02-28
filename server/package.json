@@ -1,0 +1,14 @@
+{
+  "name": "browser-code-server",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "npx tsx index.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/vertex-sdk": "^0.14.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0"
+  }
+}

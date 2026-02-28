@@ -24,6 +24,8 @@ export interface AgentOptions {
   abortSignal?: AbortSignal;
   mode?: AgentMode;
   todos?: TodoItem[];
+  connectionMode?: 'api-key' | 'local-server';
+  serverUrl?: string;
 }
 
 /**
@@ -43,6 +45,8 @@ export async function runAgent(
     abortSignal,
     mode = 'plan',
     todos = [],
+    connectionMode = 'api-key',
+    serverUrl,
   } = options;
 
   // Select tools and system prompt based on mode
@@ -59,7 +63,8 @@ export async function runAgent(
   console.log('[Page Editor] History length:', history.length);
 
   const anthropic = new Anthropic({
-    apiKey,
+    apiKey: connectionMode === 'local-server' ? 'local' : apiKey,
+    baseURL: connectionMode === 'local-server' ? serverUrl : undefined,
     dangerouslyAllowBrowser: true, // Required for extension context
   });
 
@@ -143,7 +148,7 @@ export async function runAgent(
         try {
           let toolResult: unknown;
 
-          // Handle TodoRead and TodoWrite in the background
+          // Handle TodoRead, TodoWrite, and Browse in the background
           if (call.name === 'TodoRead') {
             toolResult = { todos: currentTodos };
             console.log('[Page Editor] TodoRead result:', toolResult);
@@ -154,6 +159,10 @@ export async function runAgent(
             console.log('[Page Editor] TodoWrite updated todos:', currentTodos.length);
             // Notify about todos update
             callbacks.onTodosUpdated?.(currentTodos);
+          } else if (call.name === 'Browse') {
+            const input = call.input as { url: string };
+            toolResult = await browseUrl(input.url);
+            console.log('[Page Editor] Browse result for:', input.url);
           } else {
             // Send tool execution request to content script
             console.log('[Page Editor] Sending to content script, tabId:', tabId);
@@ -248,6 +257,103 @@ export async function runAgent(
   }
 
   callbacks.onError(`Agent reached maximum turns (${MAX_TURNS})`);
+}
+
+const MAX_BROWSE_TEXT = 30000;
+const BROWSE_TIMEOUT_MS = 15000;
+
+/**
+ * Open a URL in a background tab, extract text content + links, then close.
+ */
+async function browseUrl(url: string): Promise<unknown> {
+  let newTabId: number | undefined;
+  try {
+    // Create an inactive tab
+    const tab = await browser.tabs.create({ url, active: false });
+    newTabId = tab.id;
+    if (!newTabId) throw new Error('Failed to create tab');
+
+    // Wait for the tab to finish loading (with timeout)
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        browser.tabs.onUpdated.removeListener(listener);
+        resolve(); // proceed even on timeout — partial content is better than nothing
+      }, BROWSE_TIMEOUT_MS);
+
+      const listener = (id: number, changeInfo: { status?: string }) => {
+        if (id === newTabId && changeInfo.status === 'complete') {
+          clearTimeout(timeout);
+          browser.tabs.onUpdated.removeListener(listener);
+          resolve();
+        }
+      };
+      browser.tabs.onUpdated.addListener(listener);
+    });
+
+    // Small delay for JS-rendered content
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    // Extract page content via scripting API
+    const results = await browser.scripting.executeScript({
+      target: { tabId: newTabId },
+      world: 'MAIN',
+      func: () => {
+        const title = document.title;
+        const url = window.location.href;
+
+        // Get readable text content
+        const text = document.body?.innerText || '';
+
+        // Collect links
+        const links = Array.from(document.querySelectorAll('a[href]'))
+          .map((a) => ({
+            text: (a as HTMLAnchorElement).textContent?.trim().slice(0, 100) || '',
+            href: (a as HTMLAnchorElement).href,
+          }))
+          .filter((l) => l.href.startsWith('http') && l.text.length > 0)
+          .slice(0, 50);
+
+        return { title, url, text, links };
+      },
+    });
+
+    const pageData = results[0]?.result as {
+      title: string;
+      url: string;
+      text: string;
+      links: { text: string; href: string }[];
+    } | undefined;
+
+    if (!pageData) throw new Error('Failed to extract page content');
+
+    // Truncate text if too large
+    const truncated = pageData.text.length > MAX_BROWSE_TEXT;
+    const text = truncated
+      ? pageData.text.slice(0, MAX_BROWSE_TEXT) + '\n\n[TRUNCATED]'
+      : pageData.text;
+
+    return {
+      success: true,
+      title: pageData.title,
+      url: pageData.url,
+      text,
+      links: pageData.links,
+      truncated,
+    };
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    console.error('[Page Editor] Browse error:', msg);
+    return { success: false, error: msg };
+  } finally {
+    // Always close the background tab
+    if (newTabId) {
+      try {
+        await browser.tabs.remove(newTabId);
+      } catch {
+        // tab may already be closed
+      }
+    }
+  }
 }
 
 /**

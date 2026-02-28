@@ -338,6 +338,8 @@ export interface Settings {
   apiKey: string;
   model: string;
   enabled: boolean;
+  connectionMode: 'api-key' | 'local-server';
+  serverUrl: string;
 }
 
 // Saved edits

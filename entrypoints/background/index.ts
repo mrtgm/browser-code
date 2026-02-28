@@ -254,12 +254,15 @@ async function handleMessage(
     case 'CHAT_MESSAGE': {
       const settings = await getSettings();
 
-      if (!settings.apiKey) {
+      if (settings.connectionMode !== 'local-server' && !settings.apiKey) {
         return { error: 'API key not configured. Please set your Anthropic API key in settings.' };
       }
 
       const tabId = message.tabId;
       console.log('[Page Editor] CHAT_MESSAGE received, tabId:', tabId);
+
+      // Clear any pending approval state — user chose to send a message instead
+      awaitingPlanApproval.delete(tabId);
 
       // Cancel any existing agent for this tab
       const existingController = activeAgents.get(tabId);
@@ -295,6 +298,8 @@ async function handleMessage(
         abortSignal: abortController.signal,
         mode,
         todos,
+        connectionMode: settings.connectionMode,
+        serverUrl: settings.serverUrl,
         callbacks: {
           onAssistantMessage: (content: AssistantContent[]) => {
             // Live lookup: get current port for this tab (may have reconnected)
@@ -399,8 +404,9 @@ async function handleMessage(
       const mode = tabModes.get(tabId) || 'plan';
       const todos = tabTodos.get(tabId) || [];
       const awaiting = awaitingPlanApproval.get(tabId) || false;
-      console.log('[Page Editor] GET_MODE for tabId:', tabId, 'mode:', mode);
-      return { mode, todos, awaitingApproval: awaiting };
+      const isAgentRunning = activeAgents.has(tabId);
+      console.log('[Page Editor] GET_MODE for tabId:', tabId, 'mode:', mode, 'running:', isAgentRunning);
+      return { mode, todos, awaitingApproval: awaiting, isAgentRunning };
     }
 
     case 'APPROVE_PLAN': {
@@ -450,7 +456,7 @@ async function handleMessage(
 
       // Start execution
       const settings = await getSettings();
-      if (settings.apiKey) {
+      if (settings.connectionMode === 'local-server' || settings.apiKey) {
         const abortController = new AbortController();
         activeAgents.set(tabId, abortController);
 
@@ -465,6 +471,8 @@ async function handleMessage(
           abortSignal: abortController.signal,
           mode: 'execute',
           todos,
+          connectionMode: settings.connectionMode,
+          serverUrl: settings.serverUrl,
           callbacks: {
             onAssistantMessage: (content: AssistantContent[]) => {
               const port = sidebarPorts.get(tabId);
@@ -513,7 +521,7 @@ async function handleMessage(
       // If feedback provided, send it as a new message to revise the plan
       if (feedback) {
         const settings = await getSettings();
-        if (settings.apiKey) {
+        if (settings.connectionMode === 'local-server' || settings.apiKey) {
           const history = conversationHistory.get(tabId) || [];
           const abortController = new AbortController();
           activeAgents.set(tabId, abortController);
@@ -531,6 +539,8 @@ async function handleMessage(
             abortSignal: abortController.signal,
             mode: 'plan',
             todos,
+            connectionMode: settings.connectionMode,
+            serverUrl: settings.serverUrl,
             callbacks: {
               onAssistantMessage: (content: AssistantContent[]) => {
                 const port = sidebarPorts.get(tabId);

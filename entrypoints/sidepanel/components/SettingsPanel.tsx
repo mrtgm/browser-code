@@ -12,6 +12,8 @@ interface SettingsPanelProps {
 export function SettingsPanel({ settings, onSave, onClose, error }: SettingsPanelProps) {
   const [apiKey, setApiKey] = useState(settings?.apiKey || '');
   const [model, setModel] = useState(settings?.model || 'claude-opus-4-5-20251101');
+  const [connectionMode, setConnectionMode] = useState<'api-key' | 'local-server'>(settings?.connectionMode || 'api-key');
+  const [serverUrl, setServerUrl] = useState(settings?.serverUrl || 'http://localhost:3456');
 
   // Sync settings
   const [syncEnabled, setSyncEnabled] = useState(false);
@@ -71,8 +73,10 @@ export function SettingsPanel({ settings, onSave, onClose, error }: SettingsPane
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onSave({ apiKey, model });
+    onSave({ apiKey, model, connectionMode, serverUrl });
   };
+
+  const canSave = connectionMode === 'local-server' ? !!serverUrl : !!apiKey;
 
   return (
     <div className="settings-panel">
@@ -85,25 +89,55 @@ export function SettingsPanel({ settings, onSave, onClose, error }: SettingsPane
 
       <form className="settings-form" onSubmit={handleSubmit}>
         <div className="form-group">
-          <label htmlFor="apiKey">Anthropic API Key</label>
-          <input
-            type="password"
-            id="apiKey"
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            placeholder="sk-ant-..."
-          />
-          <p className="form-hint">
-            Get your API key from{' '}
-            <a
-              href="https://console.anthropic.com/settings/keys"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              console.anthropic.com
-            </a>
-          </p>
+          <label htmlFor="connectionMode">Connection</label>
+          <select
+            id="connectionMode"
+            value={connectionMode}
+            onChange={(e) => setConnectionMode(e.target.value as 'api-key' | 'local-server')}
+          >
+            <option value="api-key">API Key</option>
+            <option value="local-server">Local Server</option>
+          </select>
         </div>
+
+        {connectionMode === 'api-key' && (
+          <div className="form-group">
+            <label htmlFor="apiKey">Anthropic API Key</label>
+            <input
+              type="password"
+              id="apiKey"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              placeholder="sk-ant-..."
+            />
+            <p className="form-hint">
+              Get your API key from{' '}
+              <a
+                href="https://console.anthropic.com/settings/keys"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                console.anthropic.com
+              </a>
+            </p>
+          </div>
+        )}
+
+        {connectionMode === 'local-server' && (
+          <div className="form-group">
+            <label htmlFor="serverUrl">Server URL</label>
+            <input
+              type="text"
+              id="serverUrl"
+              value={serverUrl}
+              onChange={(e) => setServerUrl(e.target.value)}
+              placeholder="http://localhost:3456"
+            />
+            <p className="form-hint">
+              Run the local server: <code>cd server && npm start</code>
+            </p>
+          </div>
+        )}
 
         <div className="form-group">
           <label htmlFor="model">Model</label>
@@ -112,13 +146,14 @@ export function SettingsPanel({ settings, onSave, onClose, error }: SettingsPane
             value={model}
             onChange={(e) => setModel(e.target.value)}
           >
-            <option value="claude-opus-4-5-20251101">Claude Opus 4.5 (best)</option>
+            <option value="claude-opus-4-6">Claude Opus 4.6 (best)</option>
+            <option value="claude-opus-4-5-20251101">Claude Opus 4.5</option>
             <option value="claude-sonnet-4-20250514">Claude Sonnet 4</option>
             <option value="claude-3-5-haiku-20241022">Claude 3.5 Haiku (faster)</option>
           </select>
         </div>
 
-        <button type="submit" className="save-button" disabled={!apiKey}>
+        <button type="submit" className="save-button" disabled={!canSave}>
           Save Settings
         </button>
         {error && <p className="settings-error">{error}</p>}

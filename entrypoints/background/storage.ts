@@ -8,6 +8,8 @@ const DEFAULT_SETTINGS: Settings = {
   apiKey: '',
   model: 'claude-opus-4-5-20251101',
   enabled: true,
+  connectionMode: 'api-key',
+  serverUrl: 'http://localhost:3456',
 };
 
 /**
